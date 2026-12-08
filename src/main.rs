@@ -1,0 +1,456 @@
+mod cache;
+mod macos;
+
+use std::time::Duration;
+
+use eframe::egui;
+use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+use cache::AppCache;
+use macos::{activate_app, hide_from_dock, list_running_apps, quit_app, AppInfo, MruTracker};
+
+const WINDOW_WIDTH: f32 = 540.0;
+const WINDOW_HEIGHT: f32 = 400.0;
+
+fn main() -> eframe::Result<()> {
+    let hotkey_manager = GlobalHotKeyManager::new().expect("failed to init GlobalHotKeyManager");
+    let hotkey = HotKey::new(Some(Modifiers::CONTROL), Code::Semicolon);
+    hotkey_manager
+        .register(hotkey)
+        .expect("failed to register Ctrl+; global hotkey");
+
+    let open_id = MenuId::new("open");
+    let quit_id = MenuId::new("quit");
+    let tray_menu = Menu::new();
+    let open_item = MenuItem::with_id(open_id.clone(), "Open Switcher (Ctrl+;)", true, None);
+    let quit_item = MenuItem::with_id(quit_id.clone(), "Quit", true, None);
+    let _ = tray_menu.append(&open_item);
+    let _ = tray_menu.append(&quit_item);
+
+    let tray_icon = TrayIconBuilder::new()
+        .with_menu(Box::new(tray_menu))
+        .with_tooltip("octo-switch (Ctrl+;)")
+        .with_icon(make_tray_icon())
+        .build()
+        .expect("failed to build tray icon");
+
+    let native_options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_visible(false)
+            .with_transparent(true),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "octo-switch",
+        native_options,
+        Box::new(move |cc| {
+            hide_from_dock();
+            configure_theme(&cc.egui_ctx);
+            Ok(Box::new(OctoSwitchApp::new(
+                hotkey.id(),
+                open_id,
+                quit_id,
+                tray_icon,
+                hotkey_manager,
+            )))
+        }),
+    )
+}
+
+fn configure_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 245);
+    visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 245);
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(55, 60, 75));
+    ctx.set_visuals(visuals);
+}
+
+fn make_tray_icon() -> Icon {
+    let size = 16u32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let idx = ((y * size + x) * 4) as usize;
+            let border = x == 2 || x == size - 3 || y == 2 || y == size - 3;
+            let inner = (x >= 5 && x <= 10) && (y >= 5 && y <= 10);
+            if border || inner {
+                rgba[idx] = 230;
+                rgba[idx + 1] = 235;
+                rgba[idx + 2] = 245;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    Icon::from_rgba(rgba, size, size).expect("valid tray icon")
+}
+
+struct OctoSwitchApp {
+    hotkey_id: u32,
+    open_menu_id: MenuId,
+    quit_menu_id: MenuId,
+    _tray_icon: TrayIcon,
+    _hotkey_manager: GlobalHotKeyManager,
+    visible: bool,
+    query: String,
+    selected_idx: usize,
+    apps: Vec<AppInfo>,
+    mru: MruTracker,
+    cache: AppCache,
+}
+
+impl OctoSwitchApp {
+    fn new(
+        hotkey_id: u32,
+        open_menu_id: MenuId,
+        quit_menu_id: MenuId,
+        tray_icon: TrayIcon,
+        hotkey_manager: GlobalHotKeyManager,
+    ) -> Self {
+        let mut mru = MruTracker::new();
+        let initial_apps = list_running_apps();
+        mru.update(&initial_apps);
+        Self {
+            hotkey_id,
+            open_menu_id,
+            quit_menu_id,
+            _tray_icon: tray_icon,
+            _hotkey_manager: hotkey_manager,
+            visible: false,
+            query: String::new(),
+            selected_idx: 0,
+            apps: initial_apps,
+            mru,
+            cache: AppCache::load(),
+        }
+    }
+
+    fn refresh_apps(&mut self) {
+        let mut apps = list_running_apps();
+        self.mru.update(&apps);
+        sort_apps(&mut apps, &self.mru, &self.cache);
+        self.apps = apps;
+    }
+
+    fn show_switcher(&mut self, ctx: &egui::Context) {
+        self.refresh_apps();
+        self.query.clear();
+        self.selected_idx = 0;
+        self.visible = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+
+    fn hide_switcher(&mut self, ctx: &egui::Context) {
+        self.visible = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+    }
+
+    fn filtered_apps(&self) -> Vec<(usize, &AppInfo)> {
+        let mut matches: Vec<(i32, usize, &AppInfo)> = self
+            .apps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, app)| {
+                if self.query.is_empty() {
+                    Some((0, i, app))
+                } else {
+                    let score_name = fuzzy_score(&self.query, &app.name);
+                    let score_bundle = fuzzy_score(&self.query, &app.bundle_id);
+                    score_name.max(score_bundle).map(|s| (-s, i, app))
+                }
+            })
+            .collect();
+
+        if !self.query.is_empty() {
+            matches.sort_by_key(|(neg_score, i, _)| (*neg_score, *i));
+        }
+
+        matches.into_iter().map(|(_, i, app)| (i, app)).collect()
+    }
+}
+
+impl eframe::App for OctoSwitchApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Keep polling for global hotkey & tray events when hidden.
+        ctx.request_repaint_after(Duration::from_millis(50));
+
+        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+            if event.id == self.hotkey_id && event.state == HotKeyState::Pressed {
+                if self.visible {
+                    self.hide_switcher(ctx);
+                } else {
+                    self.show_switcher(ctx);
+                }
+            }
+        }
+
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            if event.id == self.open_menu_id {
+                self.show_switcher(ctx);
+            } else if event.id == self.quit_menu_id {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+
+        if !self.visible {
+            return;
+        }
+
+        // Handle keyboard navigation.
+        let filtered_len = self.filtered_apps().len();
+        if self.selected_idx >= filtered_len && filtered_len > 0 {
+            self.selected_idx = filtered_len - 1;
+        }
+
+        let mut activate_selected = false;
+        let mut quit_selected = false;
+        let mut toggle_pin_selected = false;
+        let mut dismiss = false;
+
+        ctx.input(|i| {
+            if i.key_pressed(egui::Key::Escape) {
+                dismiss = true;
+            }
+            if i.key_pressed(egui::Key::ArrowDown) && filtered_len > 0 {
+                self.selected_idx = (self.selected_idx + 1) % filtered_len;
+            }
+            if i.key_pressed(egui::Key::ArrowUp) && filtered_len > 0 {
+                self.selected_idx = (self.selected_idx + filtered_len - 1) % filtered_len;
+            }
+            if i.key_pressed(egui::Key::Enter) && filtered_len > 0 {
+                activate_selected = true;
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::Q) && filtered_len > 0 {
+                quit_selected = true;
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::P) && filtered_len > 0 {
+                toggle_pin_selected = true;
+            }
+        });
+
+        if dismiss {
+            self.hide_switcher(ctx);
+            return;
+        }
+
+        if activate_selected {
+            if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
+                let pid = app.pid;
+                self.mru.touch(pid);
+                activate_app(pid);
+                self.hide_switcher(ctx);
+                return;
+            }
+        }
+
+        if quit_selected {
+            if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
+                let pid = app.pid;
+                quit_app(pid);
+                self.refresh_apps();
+            }
+        }
+
+        if toggle_pin_selected {
+            if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
+                let bundle_id = app.bundle_id.clone();
+                self.cache.toggle_pin(&bundle_id);
+                self.cache.save();
+                self.refresh_apps();
+            }
+        }
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .inner_margin(egui::Margin::same(14))
+                    .corner_radius(egui::CornerRadius::same(10)),
+            )
+            .show(ctx, |ui| {
+                let search_resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .hint_text("Switch to app... (Enter: switch, Cmd+P: pin, Cmd+Q: quit)")
+                        .desired_width(f32::INFINITY)
+                        .font(egui::TextStyle::Heading),
+                );
+                search_resp.request_focus();
+                if search_resp.changed() {
+                    self.selected_idx = 0;
+                }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+
+                let filtered = self.filtered_apps();
+                if filtered.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No matching running apps")
+                            .color(egui::Color32::GRAY),
+                    );
+                } else {
+                    let mut clicked_pid: Option<i32> = None;
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            for (row_idx, (_, app)) in filtered.iter().enumerate() {
+                                let is_selected = row_idx == self.selected_idx;
+                                let is_pinned = self.cache.is_pinned(&app.bundle_id);
+
+                                let bg = if is_selected {
+                                    egui::Color32::from_rgb(48, 62, 92)
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                };
+
+                                let resp = egui::Frame::NONE
+                                    .fill(bg)
+                                    .corner_radius(egui::CornerRadius::same(6))
+                                    .inner_margin(egui::Margin::symmetric(10, 7))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            if is_pinned {
+                                                ui.label(
+                                                    egui::RichText::new("★")
+                                                        .color(egui::Color32::from_rgb(245, 195, 70)),
+                                                );
+                                            }
+                                            ui.label(
+                                                egui::RichText::new(&app.name)
+                                                    .strong()
+                                                    .size(15.0),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(&app.bundle_id)
+                                                            .small()
+                                                            .color(egui::Color32::from_rgb(
+                                                                130, 140, 160,
+                                                            )),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                    })
+                                    .response;
+
+                                if is_selected {
+                                    resp.scroll_to_me(Some(egui::Align::Center));
+                                }
+                                if resp.interact(egui::Sense::click()).clicked() {
+                                    clicked_pid = Some(app.pid);
+                                }
+                            }
+                        });
+
+                    if let Some(pid) = clicked_pid {
+                        self.mru.touch(pid);
+                        activate_app(pid);
+                        self.hide_switcher(ctx);
+                    }
+                }
+            });
+    }
+}
+
+/// Sort apps: pinned first, then by MRU rank descending, then alphabetically by name.
+fn sort_apps(apps: &mut [AppInfo], mru: &MruTracker, cache: &AppCache) {
+    apps.sort_by(|a, b| {
+        let a_pin = cache.is_pinned(&a.bundle_id);
+        let b_pin = cache.is_pinned(&b.bundle_id);
+        b_pin
+            .cmp(&a_pin)
+            .then_with(|| mru.rank(b.pid).cmp(&mru.rank(a.pid)))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
+/// Lightweight case-insensitive fuzzy subsequence scorer.
+fn fuzzy_score(query: &str, target: &str) -> Option<i32> {
+    let q: Vec<char> = query.to_lowercase().chars().collect();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t: Vec<char> = target.to_lowercase().chars().collect();
+    let mut qi = 0;
+    let mut score = 0i32;
+    let mut consecutive = 0i32;
+
+    for (ti, &tc) in t.iter().enumerate() {
+        if qi < q.len() && tc == q[qi] {
+            score += 10 + consecutive * 5;
+            if ti == 0 {
+                score += 15;
+            }
+            consecutive += 1;
+            qi += 1;
+        } else {
+            consecutive = 0;
+        }
+    }
+
+    if qi == q.len() {
+        Some(score)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fuzzy_score_matches_subsequence() {
+        assert!(fuzzy_score("sf", "Safari").is_some());
+        assert!(fuzzy_score("term", "Terminal").is_some());
+        assert!(fuzzy_score("xyz", "Safari").is_none());
+    }
+
+    #[test]
+    fn sort_apps_puts_pinned_and_mru_first() {
+        let mut cache = AppCache::default();
+        cache.toggle_pin("com.apple.Notes");
+
+        let mut mru = MruTracker::new();
+        mru.touch(2);
+
+        let mut apps = vec![
+            AppInfo {
+                pid: 1,
+                name: "Finder".into(),
+                bundle_id: "com.apple.finder".into(),
+                is_active: false,
+                is_hidden: false,
+            },
+            AppInfo {
+                pid: 2,
+                name: "Terminal".into(),
+                bundle_id: "com.apple.Terminal".into(),
+                is_active: false,
+                is_hidden: false,
+            },
+            AppInfo {
+                pid: 3,
+                name: "Notes".into(),
+                bundle_id: "com.apple.Notes".into(),
+                is_active: false,
+                is_hidden: false,
+            },
+        ];
+
+        sort_apps(&mut apps, &mru, &cache);
+        assert_eq!(apps[0].name, "Notes");
+        assert_eq!(apps[1].name, "Terminal");
+        assert_eq!(apps[2].name, "Finder");
+    }
+}
