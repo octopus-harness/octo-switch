@@ -34,6 +34,7 @@ fn main() -> eframe::Result<()> {
         .with_menu(Box::new(tray_menu))
         .with_tooltip("octo-switch (Ctrl+;)")
         .with_icon(make_tray_icon())
+        .with_icon_as_template(true)
         .build()
         .expect("failed to build tray icon");
 
@@ -73,21 +74,43 @@ fn configure_theme(ctx: &egui::Context) {
 }
 
 fn make_tray_icon() -> Icon {
-    let size = 16u32;
+    // 18x18 macOS template icon: two overlapping window cards representing app switching.
+    let size = 18u32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
-    for y in 0..size {
-        for x in 0..size {
+    let mut set_px = |x: u32, y: u32| {
+        if x < size && y < size {
             let idx = ((y * size + x) * 4) as usize;
-            let border = x == 2 || x == size - 3 || y == 2 || y == size - 3;
-            let inner = (x >= 5 && x <= 10) && (y >= 5 && y <= 10);
-            if border || inner {
-                rgba[idx] = 230;
-                rgba[idx + 1] = 235;
-                rgba[idx + 2] = 245;
-                rgba[idx + 3] = 255;
-            }
+            rgba[idx] = 0;
+            rgba[idx + 1] = 0;
+            rgba[idx + 2] = 0;
+            rgba[idx + 3] = 255;
         }
+    };
+
+    // Back window outline (top-left: 2..11, 2..11)
+    for x in 2..=11 {
+        set_px(x, 2);
+        set_px(x, 3);
     }
+    for y in 2..=11 {
+        set_px(2, y);
+        set_px(3, y);
+    }
+
+    // Front window outline (bottom-right: 6..15, 6..15)
+    for x in 6..=15 {
+        set_px(x, 6);
+        set_px(x, 7);
+        set_px(x, 14);
+        set_px(x, 15);
+    }
+    for y in 6..=15 {
+        set_px(6, y);
+        set_px(7, y);
+        set_px(14, y);
+        set_px(15, y);
+    }
+
     Icon::from_rgba(rgba, size, size).expect("valid tray icon")
 }
 
