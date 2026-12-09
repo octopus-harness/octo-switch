@@ -65,11 +65,22 @@ fn main() -> eframe::Result<()> {
     )
 }
 
+const TOKYO_BG: egui::Color32 = egui::Color32::from_rgb(26, 27, 38); // #1a1b26
+const TOKYO_SELECTION: egui::Color32 = egui::Color32::from_rgb(40, 52, 87); // #283457
+const TOKYO_BORDER: egui::Color32 = egui::Color32::from_rgb(59, 66, 97); // #3b4261
+const TOKYO_TEXT: egui::Color32 = egui::Color32::from_rgb(192, 202, 245); // #c0caf5
+const TOKYO_TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(86, 95, 137); // #565f89
+const TOKYO_ACCENT_YELLOW: egui::Color32 = egui::Color32::from_rgb(224, 175, 104); // #e0af68
+
 fn configure_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
-    visuals.window_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 245);
-    visuals.panel_fill = egui::Color32::from_rgba_unmultiplied(22, 24, 30, 245);
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(55, 60, 75));
+    visuals.override_text_color = Some(TOKYO_TEXT);
+    visuals.widgets.noninteractive.fg_stroke.color = TOKYO_TEXT;
+    visuals.widgets.noninteractive.bg_stroke.color = TOKYO_BORDER;
+    visuals.selection.bg_fill = TOKYO_SELECTION;
+    visuals.window_fill = TOKYO_BG;
+    visuals.panel_fill = TOKYO_BG;
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, TOKYO_BORDER);
     ctx.set_visuals(visuals);
 }
 
@@ -292,14 +303,23 @@ impl eframe::App for OctoSwitchApp {
 
         egui::CentralPanel::default()
             .frame(
-                egui::Frame::central_panel(&ctx.style())
-                    .inner_margin(egui::Margin::same(14))
+                egui::Frame::NONE
+                    .fill(TOKYO_BG)
+                    .stroke(egui::Stroke::new(1.0_f32, TOKYO_BORDER))
+                    .inner_margin(egui::Margin::same(12))
                     .corner_radius(egui::CornerRadius::same(10)),
             )
             .show(ctx, |ui| {
                 let search_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
-                        .hint_text("Switch to app... (Enter: switch, Cmd+P: pin, Cmd+Q: quit)")
+                        .frame(false)
+                        .text_color(TOKYO_TEXT)
+                        .hint_text(
+                            egui::RichText::new(
+                                "Switch to app... (Enter: switch, Cmd+P: pin, Cmd+Q: quit)",
+                            )
+                            .color(TOKYO_TEXT_DIM),
+                        )
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Heading),
                 );
@@ -316,7 +336,7 @@ impl eframe::App for OctoSwitchApp {
                 if filtered.is_empty() {
                     ui.label(
                         egui::RichText::new("No matching running apps")
-                            .color(egui::Color32::GRAY),
+                            .color(TOKYO_TEXT_DIM),
                     );
                 } else {
                     let mut clicked_pid: Option<i32> = None;
@@ -328,7 +348,7 @@ impl eframe::App for OctoSwitchApp {
                                 let is_pinned = self.cache.is_pinned(&app.bundle_id);
 
                                 let bg = if is_selected {
-                                    egui::Color32::from_rgb(48, 62, 92)
+                                    TOKYO_SELECTION
                                 } else {
                                     egui::Color32::TRANSPARENT
                                 };
@@ -342,12 +362,13 @@ impl eframe::App for OctoSwitchApp {
                                             if is_pinned {
                                                 ui.label(
                                                     egui::RichText::new("★")
-                                                        .color(egui::Color32::from_rgb(245, 195, 70)),
+                                                        .color(TOKYO_ACCENT_YELLOW),
                                                 );
                                             }
                                             ui.label(
                                                 egui::RichText::new(&app.name)
                                                     .strong()
+                                                    .color(TOKYO_TEXT)
                                                     .size(15.0),
                                             );
                                             ui.with_layout(
@@ -356,9 +377,7 @@ impl eframe::App for OctoSwitchApp {
                                                     ui.label(
                                                         egui::RichText::new(&app.bundle_id)
                                                             .small()
-                                                            .color(egui::Color32::from_rgb(
-                                                                130, 140, 160,
-                                                            )),
+                                                            .color(TOKYO_TEXT_DIM),
                                                     );
                                                 },
                                             );
