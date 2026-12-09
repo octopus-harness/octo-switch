@@ -50,6 +50,17 @@ impl AppCache {
         !bundle_id.is_empty() && self.pinned_bundle_ids.iter().any(|id| id == bundle_id)
     }
 
+    /// Returns the 1-based pin number for `bundle_id`, if pinned.
+    pub fn pin_number(&self, bundle_id: &str) -> Option<usize> {
+        if bundle_id.is_empty() {
+            return None;
+        }
+        self.pinned_bundle_ids
+            .iter()
+            .position(|id| id == bundle_id)
+            .map(|idx| idx + 1)
+    }
+
     /// Toggle pin state for `bundle_id` and return the new pinned state.
     pub fn toggle_pin(&mut self, bundle_id: &str) -> bool {
         if bundle_id.is_empty() {
@@ -73,10 +84,15 @@ mod tests {
     fn toggle_pin_adds_and_removes() {
         let mut cache = AppCache::default();
         assert!(!cache.is_pinned("com.apple.Safari"));
+        assert_eq!(cache.pin_number("com.apple.Safari"), None);
         assert!(cache.toggle_pin("com.apple.Safari"));
         assert!(cache.is_pinned("com.apple.Safari"));
+        assert_eq!(cache.pin_number("com.apple.Safari"), Some(1));
+        assert!(cache.toggle_pin("com.apple.Terminal"));
+        assert_eq!(cache.pin_number("com.apple.Terminal"), Some(2));
         assert!(!cache.toggle_pin("com.apple.Safari"));
         assert!(!cache.is_pinned("com.apple.Safari"));
+        assert_eq!(cache.pin_number("com.apple.Terminal"), Some(1));
     }
 
     #[test]

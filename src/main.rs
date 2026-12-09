@@ -87,7 +87,8 @@ const TOKYO_SELECTION: egui::Color32 = egui::Color32::from_rgb(40, 52, 87); // #
 const TOKYO_BORDER: egui::Color32 = egui::Color32::from_rgb(59, 66, 97); // #3b4261
 const TOKYO_TEXT: egui::Color32 = egui::Color32::from_rgb(192, 202, 245); // #c0caf5
 const TOKYO_TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(86, 95, 137); // #565f89
-const TOKYO_ACCENT_YELLOW: egui::Color32 = egui::Color32::from_rgb(224, 175, 104); // #e0af68
+const TOKYO_SLOT: egui::Color32 = egui::Color32::from_rgb(0x7a, 0xa2, 0xf7); // #7aa2f7
+const TOKYO_CATEGORY: egui::Color32 = egui::Color32::from_rgb(0xbb, 0x9a, 0xf7); // #bb9af7
 
 fn configure_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -95,6 +96,8 @@ fn configure_theme(ctx: &egui::Context) {
     visuals.widgets.noninteractive.fg_stroke.color = TOKYO_TEXT;
     visuals.widgets.noninteractive.bg_stroke.color = TOKYO_BORDER;
     visuals.selection.bg_fill = TOKYO_SELECTION;
+    visuals.selection.stroke = egui::Stroke::NONE;
+    visuals.extreme_bg_color = TOKYO_BG;
     visuals.window_fill = TOKYO_BG;
     visuals.panel_fill = TOKYO_BG;
     visuals.window_stroke = egui::Stroke::new(1.0_f32, TOKYO_BORDER);
@@ -333,6 +336,7 @@ impl eframe::App for OctoSwitchApp {
                 let search_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .frame(false)
+                        .background_color(egui::Color32::TRANSPARENT)
                         .text_color(TOKYO_TEXT)
                         .hint_text(
                             egui::RichText::new(
@@ -365,7 +369,7 @@ impl eframe::App for OctoSwitchApp {
                         .show(ui, |ui| {
                             for (row_idx, (_, app)) in filtered.iter().enumerate() {
                                 let is_selected = row_idx == self.selected_idx;
-                                let is_pinned = self.cache.is_pinned(&app.bundle_id);
+                                let pin_number = self.cache.pin_number(&app.bundle_id);
 
                                 let bg = if is_selected {
                                     TOKYO_SELECTION
@@ -379,11 +383,8 @@ impl eframe::App for OctoSwitchApp {
                                     .inner_margin(egui::Margin::symmetric(10, 7))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
-                                            if is_pinned {
-                                                ui.label(
-                                                    egui::RichText::new("★")
-                                                        .color(TOKYO_ACCENT_YELLOW),
-                                                );
+                                            if let Some(num) = pin_number {
+                                                ui.colored_label(TOKYO_SLOT, format!("[{num}]"));
                                             }
                                             ui.label(
                                                 egui::RichText::new(&app.name)
@@ -397,7 +398,7 @@ impl eframe::App for OctoSwitchApp {
                                                     ui.label(
                                                         egui::RichText::new(&app.bundle_id)
                                                             .small()
-                                                            .color(TOKYO_TEXT_DIM),
+                                                            .color(TOKYO_CATEGORY),
                                                     );
                                                 },
                                             );
@@ -424,15 +425,20 @@ impl eframe::App for OctoSwitchApp {
     }
 }
 
-/// Sort apps: pinned first, then by MRU rank descending, then alphabetically by name.
+/// Sort apps: pinned first (by pin number ascending), then by MRU rank descending, then alphabetically by name.
 fn sort_apps(apps: &mut [AppInfo], mru: &MruTracker, cache: &AppCache) {
     apps.sort_by(|a, b| {
-        let a_pin = cache.is_pinned(&a.bundle_id);
-        let b_pin = cache.is_pinned(&b.bundle_id);
-        b_pin
-            .cmp(&a_pin)
-            .then_with(|| mru.rank(b.pid).cmp(&mru.rank(a.pid)))
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        let a_pin = cache.pin_number(&a.bundle_id);
+        let b_pin = cache.pin_number(&b.bundle_id);
+        match (a_pin, b_pin) {
+            (Some(pa), Some(pb)) => pa.cmp(&pb),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => mru
+                .rank(b.pid)
+                .cmp(&mru.rank(a.pid))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
+        }
     });
 }
 
