@@ -69,6 +69,19 @@ fn find_app_by_pid(pid: i32) -> Option<Retained<NSRunningApplication>> {
     apps.iter().find(|app| app.processIdentifier() == pid)
 }
 
+/// Return the PID of the currently frontmost application, excluding `octo-switch` itself.
+pub fn frontmost_app_pid() -> Option<i32> {
+    let self_pid = process::id() as i32;
+    let workspace = NSWorkspace::sharedWorkspace();
+    let app = workspace.frontmostApplication()?;
+    let pid = app.processIdentifier();
+    if pid == self_pid {
+        None
+    } else {
+        Some(pid)
+    }
+}
+
 /// Bring the application with `pid` to the foreground, unhiding it if necessary.
 pub fn activate_app(pid: i32) -> bool {
     let Some(app) = find_app_by_pid(pid) else {

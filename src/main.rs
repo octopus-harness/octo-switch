@@ -10,7 +10,10 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use config::{AppConfig, ResolvedTheme};
-use macos::{activate_app, hide_from_dock, list_running_apps, quit_app, AppInfo, MruTracker};
+use macos::{
+    activate_app, frontmost_app_pid, hide_from_dock, list_running_apps, quit_app, AppInfo,
+    MruTracker,
+};
 
 const WINDOW_WIDTH: f32 = 540.0;
 const WINDOW_HEIGHT: f32 = 400.0;
@@ -161,6 +164,7 @@ struct OctoSwitchApp {
     hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
     menu_rx: mpsc::Receiver<MenuEvent>,
     visible: bool,
+    previous_app_pid: Option<i32>,
     query: String,
     selected_idx: usize,
     apps: Vec<AppInfo>,
@@ -193,6 +197,7 @@ impl OctoSwitchApp {
             hotkey_rx,
             menu_rx,
             visible: false,
+            previous_app_pid: None,
             query: String::new(),
             selected_idx: 0,
             apps: initial_apps,
@@ -210,6 +215,7 @@ impl OctoSwitchApp {
     }
 
     fn show_switcher(&mut self, ctx: &egui::Context) {
+        self.previous_app_pid = frontmost_app_pid();
         self.refresh_apps();
         self.query.clear();
         self.selected_idx = 0;
@@ -221,29 +227,20 @@ impl OctoSwitchApp {
     fn hide_switcher(&mut self, ctx: &egui::Context) {
         self.visible = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        if let Some(pid) = self.previous_app_pid.take() {
+            activate_app(pid);
+        }
     }
 
     fn filtered_apps(&self) -> Vec<(usize, &AppInfo)> {
-        let mut matches: Vec<(i32, usize, &AppInfo)> = self
-            .apps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, app)| {
-                if self.query.is_empty() {
-                    Some((0, i, app))
-                } else {
-                    let score_name = fuzzy_score(&self.query, &app.name);
-                    let score_bundle = fuzzy_score(&self.query, &app.bundle_id);
-                    score_name.max(score_bundle).map(|s| (-s, i, app))
-                }
-            })
-            .collect();
+        filter_apps(&self.query, &self.apps, &self.config)
+    }
 
-        if !self.query.is_empty() {
-            matches.sort_by_key(|(neg_score, i, _)| (*neg_score, *i));
-        }
-
-        matches.into_iter().map(|(_, i, app)| (i, app)).collect()
+    fn activate_pid(&mut self, pid: i32, ctx: &egui::Context) {
+        self.mru.touch(pid);
+        activate_app(pid);
+        self.previous_app_pid = None;
+        self.hide_switcher(ctx);
     }
 }
 
@@ -277,7 +274,7 @@ impl eframe::App for OctoSwitchApp {
             self.selected_idx = filtered_len - 1;
         }
 
-        let mut activate_selected = false;
+        let mut enter_pressed = false;
         let mut quit_selected = false;
         let mut toggle_pin_selected = false;
         let mut dismiss = false;
@@ -292,8 +289,8 @@ impl eframe::App for OctoSwitchApp {
             if i.key_pressed(egui::Key::ArrowUp) && filtered_len > 0 {
                 self.selected_idx = (self.selected_idx + filtered_len - 1) % filtered_len;
             }
-            if i.key_pressed(egui::Key::Enter) && filtered_len > 0 {
-                activate_selected = true;
+            if i.key_pressed(egui::Key::Enter) {
+                enter_pressed = true;
             }
             if i.modifiers.command && i.key_pressed(egui::Key::Q) && filtered_len > 0 {
                 quit_selected = true;
@@ -306,16 +303,6 @@ impl eframe::App for OctoSwitchApp {
         if dismiss {
             self.hide_switcher(ctx);
             return;
-        }
-
-        if activate_selected {
-            if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
-                let pid = app.pid;
-                self.mru.touch(pid);
-                activate_app(pid);
-                self.hide_switcher(ctx);
-                return;
-            }
         }
 
         if quit_selected {
@@ -334,6 +321,8 @@ impl eframe::App for OctoSwitchApp {
                 self.refresh_apps();
             }
         }
+
+        let mut activated_pid: Option<i32> = None;
 
         egui::CentralPanel::default()
             .frame(
@@ -367,14 +356,23 @@ impl eframe::App for OctoSwitchApp {
                 ui.separator();
                 ui.add_space(4.0);
 
-                let filtered = self.filtered_apps();
+                let filtered = filter_apps(&self.query, &self.apps, &self.config);
+                if self.selected_idx >= filtered.len() && !filtered.is_empty() {
+                    self.selected_idx = filtered.len() - 1;
+                }
+
+                if enter_pressed {
+                    if let Some((_, app)) = filtered.get(self.selected_idx).copied() {
+                        activated_pid = Some(app.pid);
+                    }
+                }
+
                 if filtered.is_empty() {
                     ui.label(
                         egui::RichText::new("No matching running apps")
                             .color(self.theme.text_dim),
                     );
                 } else {
-                    let mut clicked_pid: Option<i32> = None;
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
@@ -421,19 +419,58 @@ impl eframe::App for OctoSwitchApp {
                                     resp.scroll_to_me(Some(egui::Align::Center));
                                 }
                                 if resp.interact(egui::Sense::click()).clicked() {
-                                    clicked_pid = Some(app.pid);
+                                    activated_pid = Some(app.pid);
                                 }
                             }
                         });
-
-                    if let Some(pid) = clicked_pid {
-                        self.mru.touch(pid);
-                        activate_app(pid);
-                        self.hide_switcher(ctx);
-                    }
                 }
             });
+
+        if let Some(pid) = activated_pid {
+            self.activate_pid(pid, ctx);
+        }
     }
+}
+
+/// Filter running apps by query:
+/// - If `query.trim()` is a positive integer `N` and a running app is pinned at slot `N`,
+///   return the pinned app(s) at slot `N`.
+/// - Otherwise fall back to fuzzy subsequence matching against app name and bundle ID.
+fn filter_apps<'a>(
+    query: &str,
+    apps: &'a [AppInfo],
+    config: &AppConfig,
+) -> Vec<(usize, &'a AppInfo)> {
+    if query.is_empty() {
+        return apps.iter().enumerate().collect();
+    }
+
+    let trimmed = query.trim();
+    if let Ok(slot_num) = trimmed.parse::<usize>() {
+        if slot_num > 0 {
+            let slot_matches: Vec<(usize, &'a AppInfo)> = apps
+                .iter()
+                .enumerate()
+                .filter(|(_, app)| config.pin_number(&app.bundle_id) == Some(slot_num))
+                .collect();
+            if !slot_matches.is_empty() {
+                return slot_matches;
+            }
+        }
+    }
+
+    let mut matches: Vec<(i32, usize, &'a AppInfo)> = apps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, app)| {
+            let score_name = fuzzy_score(query, &app.name);
+            let score_bundle = fuzzy_score(query, &app.bundle_id);
+            score_name.max(score_bundle).map(|s| (-s, i, app))
+        })
+        .collect();
+
+    matches.sort_by_key(|(neg_score, i, _)| (*neg_score, *i));
+    matches.into_iter().map(|(_, i, app)| (i, app)).collect()
 }
 
 /// Sort apps: pinned first (by pin number ascending), then by MRU rank descending, then alphabetically by name.
@@ -531,5 +568,66 @@ mod tests {
         assert_eq!(apps[0].name, "Notes");
         assert_eq!(apps[1].name, "Terminal");
         assert_eq!(apps[2].name, "Finder");
+    }
+
+    fn make_app(pid: i32, name: &str, bundle_id: &str) -> AppInfo {
+        AppInfo {
+            pid,
+            name: name.into(),
+            bundle_id: bundle_id.into(),
+            is_active: false,
+            is_hidden: false,
+        }
+    }
+
+    #[test]
+    fn filter_apps_selects_pinned_slot_by_number() {
+        let mut config = AppConfig::default();
+        config.toggle_pin("com.apple.Safari");
+
+        let apps = vec![
+            make_app(1, "Safari", "com.apple.Safari"),
+            make_app(2, "Antigravity", "com.google.antigravity"),
+            make_app(3, "Alacritty", "org.alacritty"),
+            make_app(4, "Finder", "com.apple.finder"),
+        ];
+
+        let filtered = filter_apps("1", &apps, &config);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].1.name, "Safari");
+    }
+
+    #[test]
+    fn filter_apps_preserves_config_slot_when_earlier_pin_not_running() {
+        let mut config = AppConfig::default();
+        config.toggle_pin("com.apple.Safari"); // slot 1 (closed)
+        config.toggle_pin("com.apple.Terminal"); // slot 2 (running)
+
+        let apps = vec![
+            make_app(2, "Terminal", "com.apple.Terminal"),
+            make_app(3, "Finder", "com.apple.finder"),
+        ];
+
+        let slot_two = filter_apps("2", &apps, &config);
+        assert_eq!(slot_two.len(), 1);
+        assert_eq!(slot_two[0].1.name, "Terminal");
+
+        let slot_one = filter_apps("1", &apps, &config);
+        assert!(slot_one.is_empty());
+    }
+
+    #[test]
+    fn filter_apps_falls_back_to_fuzzy_when_slot_not_running() {
+        let mut config = AppConfig::default();
+        config.toggle_pin("com.apple.Safari"); // slot 1 (closed)
+
+        let apps = vec![
+            make_app(10, "1Password", "com.1password.1password"),
+            make_app(11, "Finder", "com.apple.finder"),
+        ];
+
+        let filtered = filter_apps("1", &apps, &config);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].1.name, "1Password");
     }
 }
