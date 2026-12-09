@@ -67,7 +67,7 @@ fn main() -> eframe::Result<()> {
             cc.egui_ctx
                 .send_viewport_cmd(egui::ViewportCommand::Visible(false));
             hide_from_dock();
-            let config = AppConfig::load();
+            let config = AppConfig::load_or_create();
             let theme = config.theme.resolve();
             configure_theme(&cc.egui_ctx, &theme);
 

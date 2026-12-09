@@ -114,7 +114,7 @@ pub struct AppConfig {
 impl AppConfig {
     /// Returns `~/.config/octo-switch/config.toml`.
     pub fn default_path() -> Option<PathBuf> {
-        dirs::config_dir().map(|dir| dir.join("octo-switch").join("config.toml"))
+        dirs::home_dir().map(|home| home.join(".config").join("octo-switch").join("config.toml"))
     }
 
     /// Load config from `path`, returning `AppConfig::default()` if missing or invalid.
@@ -125,10 +125,21 @@ impl AppConfig {
         toml::from_str(&contents).unwrap_or_default()
     }
 
-    /// Load from the default config path.
-    pub fn load() -> Self {
+    /// Load config from `path`, creating it with defaults if missing.
+    pub fn load_or_create_from(path: &Path) -> Self {
+        if path.exists() {
+            Self::load_from(path)
+        } else {
+            let cfg = Self::default();
+            let _ = cfg.save_to(path);
+            cfg
+        }
+    }
+
+    /// Load from `~/.config/octo-switch/config.toml`, creating it with defaults if missing.
+    pub fn load_or_create() -> Self {
         Self::default_path()
-            .map(|p| Self::load_from(&p))
+            .map(|p| Self::load_or_create_from(&p))
             .unwrap_or_default()
     }
 
@@ -242,5 +253,44 @@ category = "#ff00ff"
         theme.background = "not-a-color".to_string();
         let resolved = theme.resolve();
         assert_eq!(resolved.background, Color32::from_rgb(26, 27, 38));
+    }
+
+    #[test]
+    fn default_path_uses_dot_config() {
+        let path = AppConfig::default_path().expect("home dir should exist");
+        assert!(path.ends_with(".config/octo-switch/config.toml"));
+    }
+
+    #[test]
+    fn load_or_create_from_creates_default_file_when_missing() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "octo_switch_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let cfg_path = tmp_dir.join("octo-switch").join("config.toml");
+        assert!(!cfg_path.exists());
+
+        let created = AppConfig::load_or_create_from(&cfg_path);
+        assert!(cfg_path.exists());
+        assert_eq!(created, AppConfig::default());
+
+        let raw = fs::read_to_string(&cfg_path).unwrap();
+        let parsed: AppConfig = toml::from_str(&raw).unwrap();
+        assert_eq!(parsed, AppConfig::default());
+
+        // Existing modified config is preserved on subsequent load_or_create_from calls
+        let mut modified = parsed;
+        modified.toggle_pin("com.apple.Safari");
+        modified.theme.background = "#000000".to_string();
+        modified.save_to(&cfg_path).unwrap();
+
+        let reloaded = AppConfig::load_or_create_from(&cfg_path);
+        assert_eq!(reloaded, modified);
+
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 }
