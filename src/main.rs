@@ -176,6 +176,7 @@ struct OctoSwitchApp {
     hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
     menu_rx: mpsc::Receiver<MenuEvent>,
     visible: bool,
+    has_gained_focus: bool,
     previous_app_pid: Option<i32>,
     query: String,
     selected_idx: usize,
@@ -207,6 +208,7 @@ impl OctoSwitchApp {
             hotkey_rx,
             menu_rx,
             visible: false,
+            has_gained_focus: false,
             previous_app_pid: None,
             query: String::new(),
             selected_idx: 0,
@@ -238,15 +240,20 @@ impl OctoSwitchApp {
         self.query.clear();
         self.selected_idx = 0;
         self.visible = true;
+        self.has_gained_focus = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
 
-    fn hide_switcher(&mut self, ctx: &egui::Context) {
+    fn hide_switcher(&mut self, ctx: &egui::Context, restore_focus: bool) {
         self.visible = false;
+        self.has_gained_focus = false;
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-        if let Some(pid) = self.previous_app_pid.take() {
-            activate_app(pid);
+        let prev_pid = self.previous_app_pid.take();
+        if restore_focus {
+            if let Some(pid) = prev_pid {
+                activate_app(pid);
+            }
         }
     }
 
@@ -257,8 +264,7 @@ impl OctoSwitchApp {
     fn activate_pid(&mut self, pid: i32, ctx: &egui::Context) {
         self.mru.touch(pid);
         activate_app(pid);
-        self.previous_app_pid = None;
-        self.hide_switcher(ctx);
+        self.hide_switcher(ctx, false);
     }
 }
 
@@ -267,7 +273,7 @@ impl eframe::App for OctoSwitchApp {
         while let Ok(event) = self.hotkey_rx.try_recv() {
             if event.id == self.hotkey_id && event.state == HotKeyState::Pressed {
                 if self.visible {
-                    self.hide_switcher(ctx);
+                    self.hide_switcher(ctx, true);
                 } else {
                     self.show_switcher(ctx);
                 }
@@ -285,6 +291,15 @@ impl eframe::App for OctoSwitchApp {
         }
 
         if !self.visible {
+            return;
+        }
+
+        // Hide when clicking outside the launcher / losing window focus.
+        let focused = ctx.input(|i| i.viewport().focused);
+        if focused == Some(true) {
+            self.has_gained_focus = true;
+        } else if self.has_gained_focus && focused == Some(false) {
+            self.hide_switcher(ctx, false);
             return;
         }
 
@@ -317,7 +332,7 @@ impl eframe::App for OctoSwitchApp {
         });
 
         if dismiss {
-            self.hide_switcher(ctx);
+            self.hide_switcher(ctx, true);
             return;
         }
 
