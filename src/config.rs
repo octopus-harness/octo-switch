@@ -10,7 +10,6 @@ const DEFAULT_BORDER: &str = "#3b4261";
 const DEFAULT_TEXT: &str = "#c0caf5";
 const DEFAULT_TEXT_DIM: &str = "#565f89";
 const DEFAULT_SLOT: &str = "#7aa2f7";
-const DEFAULT_CATEGORY: &str = "#bb9af7";
 
 fn default_bg() -> String {
     DEFAULT_BG.to_string()
@@ -30,9 +29,6 @@ fn default_text_dim() -> String {
 fn default_slot() -> String {
     DEFAULT_SLOT.to_string()
 }
-fn default_category() -> String {
-    DEFAULT_CATEGORY.to_string()
-}
 
 /// Theme color configuration loaded from `[theme]` in `config.toml`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,8 +45,6 @@ pub struct ThemeConfig {
     pub text_dim: String,
     #[serde(default = "default_slot")]
     pub slot: String,
-    #[serde(default = "default_category")]
-    pub category: String,
 }
 
 impl Default for ThemeConfig {
@@ -62,7 +56,6 @@ impl Default for ThemeConfig {
             text: default_text(),
             text_dim: default_text_dim(),
             slot: default_slot(),
-            category: default_category(),
         }
     }
 }
@@ -76,7 +69,6 @@ pub struct ResolvedTheme {
     pub text: Color32,
     pub text_dim: Color32,
     pub slot: Color32,
-    pub category: Color32,
 }
 
 impl ThemeConfig {
@@ -89,7 +81,6 @@ impl ThemeConfig {
             text: parse_hex_or(&self.text, Color32::from_rgb(192, 202, 245)),
             text_dim: parse_hex_or(&self.text_dim, Color32::from_rgb(86, 95, 137)),
             slot: parse_hex_or(&self.slot, Color32::from_rgb(0x7a, 0xa2, 0xf7)),
-            category: parse_hex_or(&self.category, Color32::from_rgb(0xbb, 0x9a, 0xf7)),
         }
     }
 }
@@ -243,7 +234,6 @@ category = "#ff00ff"
         assert_eq!(resolved.text, Color32::from_rgb(0xee, 0xee, 0xee));
         assert_eq!(resolved.text_dim, Color32::from_rgb(0x88, 0x88, 0x88));
         assert_eq!(resolved.slot, Color32::from_rgb(0x00, 0xff, 0x00));
-        assert_eq!(resolved.category, Color32::from_rgb(0xff, 0x00, 0xff));
     }
 
     #[test]

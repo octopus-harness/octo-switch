@@ -391,6 +391,7 @@ impl eframe::App for OctoSwitchApp {
                                     .corner_radius(egui::CornerRadius::same(6))
                                     .inner_margin(egui::Margin::symmetric(10, 7))
                                     .show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
                                         ui.horizontal(|ui| {
                                             if let Some(num) = pin_number {
                                                 ui.colored_label(self.theme.slot, format!("[{num}]"));
@@ -400,16 +401,6 @@ impl eframe::App for OctoSwitchApp {
                                                     .strong()
                                                     .color(self.theme.text)
                                                     .size(15.0),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    ui.label(
-                                                        egui::RichText::new(&app.bundle_id)
-                                                            .small()
-                                                            .color(self.theme.category),
-                                                    );
-                                                },
                                             );
                                         });
                                     })
@@ -435,7 +426,7 @@ impl eframe::App for OctoSwitchApp {
 /// Filter running apps by query:
 /// - If `query.trim()` is a positive integer `N` and a running app is pinned at slot `N`,
 ///   return the pinned app(s) at slot `N`.
-/// - Otherwise fall back to fuzzy subsequence matching against app name and bundle ID.
+/// - Otherwise fall back to fuzzy subsequence matching against app name.
 fn filter_apps<'a>(
     query: &str,
     apps: &'a [AppInfo],
@@ -462,11 +453,7 @@ fn filter_apps<'a>(
     let mut matches: Vec<(i32, usize, &'a AppInfo)> = apps
         .iter()
         .enumerate()
-        .filter_map(|(i, app)| {
-            let score_name = fuzzy_score(query, &app.name);
-            let score_bundle = fuzzy_score(query, &app.bundle_id);
-            score_name.max(score_bundle).map(|s| (-s, i, app))
-        })
+        .filter_map(|(i, app)| fuzzy_score(query, &app.name).map(|s| (-s, i, app)))
         .collect();
 
     matches.sort_by_key(|(neg_score, i, _)| (*neg_score, *i));
@@ -629,5 +616,23 @@ mod tests {
         let filtered = filter_apps("1", &apps, &config);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].1.name, "1Password");
+    }
+
+    #[test]
+    fn filter_apps_does_not_match_bundle_id() {
+        let config = AppConfig::default();
+        let apps = vec![
+            make_app(1, "Safari", "com.apple.Safari"),
+            make_app(2, "Antigravity", "com.google.antigravity"),
+            make_app(3, "Finder", "com.apple.finder"),
+        ];
+
+        assert!(filter_apps("apple", &apps, &config).is_empty());
+        assert!(filter_apps("com.", &apps, &config).is_empty());
+        assert!(filter_apps("google", &apps, &config).is_empty());
+
+        let matched = filter_apps("saf", &apps, &config);
+        assert_eq!(matched.len(), 1);
+        assert_eq!(matched[0].1.name, "Safari");
     }
 }
