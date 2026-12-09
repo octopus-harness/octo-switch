@@ -41,6 +41,11 @@ slot = "#7aa2f7"
 | :--- | :--- | :--- |
 | `pinned` | `[]` | Ordered list of pinned macOS bundle identifiers (e.g. `["com.apple.Safari", "com.apple.Terminal"]`). Pinned apps appear at the top of the list with 1-based slot badges (`[1]`, `[2]`, ...) and can be selected by typing their slot number. |
 
+> **Tip:** Find an app's bundle identifier from the terminal with:
+> ```sh
+> osascript -e 'id of app "app_name"'
+> ```
+
 ### Theme Parameters (`[theme]`)
 
 `octo-switch` uses the **Tokyo Night** palette by default. Customize UI colors with `#RRGGBB` hex strings under `[theme]` (invalid hex values safely fall back to their defaults):
