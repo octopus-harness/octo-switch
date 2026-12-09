@@ -2679,6 +2679,7 @@ dependencies = [
  "serde",
  "toml",
  "tray-icon",
+ "winit",
 ]
 
 [[package]]

@@ -38,6 +38,14 @@ fn main() -> eframe::Result<()> {
         .build()
         .expect("failed to build tray icon");
 
+    #[cfg(target_os = "macos")]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = Some(Box::new(|builder| {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder.with_activation_policy(ActivationPolicy::Accessory);
+    }));
+    #[cfg(not(target_os = "macos"))]
+    let event_loop_builder: Option<eframe::EventLoopBuilderHook> = None;
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([WINDOW_WIDTH, WINDOW_HEIGHT])
@@ -45,6 +53,7 @@ fn main() -> eframe::Result<()> {
             .with_always_on_top()
             .with_visible(false)
             .with_transparent(true),
+        event_loop_builder,
         ..Default::default()
     };
 
@@ -52,6 +61,8 @@ fn main() -> eframe::Result<()> {
         "octo-switch",
         native_options,
         Box::new(move |cc| {
+            cc.egui_ctx
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
             hide_from_dock();
             let config = AppConfig::load();
             let theme = config.theme.resolve();
