@@ -1,4 +1,4 @@
-mod cache;
+mod config;
 mod macos;
 
 use std::sync::mpsc;
@@ -9,7 +9,7 @@ use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use cache::AppCache;
+use config::{AppConfig, ResolvedTheme};
 use macos::{activate_app, hide_from_dock, list_running_apps, quit_app, AppInfo, MruTracker};
 
 const WINDOW_WIDTH: f32 = 540.0;
@@ -53,7 +53,9 @@ fn main() -> eframe::Result<()> {
         native_options,
         Box::new(move |cc| {
             hide_from_dock();
-            configure_theme(&cc.egui_ctx);
+            let config = AppConfig::load();
+            let theme = config.theme.resolve();
+            configure_theme(&cc.egui_ctx, &theme);
 
             let (hotkey_tx, hotkey_rx) = mpsc::channel();
             let hotkey_ctx = cc.egui_ctx.clone();
@@ -77,30 +79,24 @@ fn main() -> eframe::Result<()> {
                 hotkey_manager,
                 hotkey_rx,
                 menu_rx,
+                config,
+                theme,
             )))
         }),
     )
 }
 
-const TOKYO_BG: egui::Color32 = egui::Color32::from_rgb(26, 27, 38); // #1a1b26
-const TOKYO_SELECTION: egui::Color32 = egui::Color32::from_rgb(40, 52, 87); // #283457
-const TOKYO_BORDER: egui::Color32 = egui::Color32::from_rgb(59, 66, 97); // #3b4261
-const TOKYO_TEXT: egui::Color32 = egui::Color32::from_rgb(192, 202, 245); // #c0caf5
-const TOKYO_TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(86, 95, 137); // #565f89
-const TOKYO_SLOT: egui::Color32 = egui::Color32::from_rgb(0x7a, 0xa2, 0xf7); // #7aa2f7
-const TOKYO_CATEGORY: egui::Color32 = egui::Color32::from_rgb(0xbb, 0x9a, 0xf7); // #bb9af7
-
-fn configure_theme(ctx: &egui::Context) {
+fn configure_theme(ctx: &egui::Context, theme: &ResolvedTheme) {
     let mut visuals = egui::Visuals::dark();
-    visuals.override_text_color = Some(TOKYO_TEXT);
-    visuals.widgets.noninteractive.fg_stroke.color = TOKYO_TEXT;
-    visuals.widgets.noninteractive.bg_stroke.color = TOKYO_BORDER;
-    visuals.selection.bg_fill = TOKYO_SELECTION;
+    visuals.override_text_color = Some(theme.text);
+    visuals.widgets.noninteractive.fg_stroke.color = theme.text;
+    visuals.widgets.noninteractive.bg_stroke.color = theme.border;
+    visuals.selection.bg_fill = theme.selection_bg;
     visuals.selection.stroke = egui::Stroke::NONE;
-    visuals.extreme_bg_color = TOKYO_BG;
-    visuals.window_fill = TOKYO_BG;
-    visuals.panel_fill = TOKYO_BG;
-    visuals.window_stroke = egui::Stroke::new(1.0_f32, TOKYO_BORDER);
+    visuals.extreme_bg_color = theme.background;
+    visuals.window_fill = theme.background;
+    visuals.panel_fill = theme.background;
+    visuals.window_stroke = egui::Stroke::new(1.0_f32, theme.border);
     ctx.set_visuals(visuals);
 }
 
@@ -158,7 +154,8 @@ struct OctoSwitchApp {
     selected_idx: usize,
     apps: Vec<AppInfo>,
     mru: MruTracker,
-    cache: AppCache,
+    config: AppConfig,
+    theme: ResolvedTheme,
 }
 
 impl OctoSwitchApp {
@@ -170,6 +167,8 @@ impl OctoSwitchApp {
         hotkey_manager: GlobalHotKeyManager,
         hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
         menu_rx: mpsc::Receiver<MenuEvent>,
+        config: AppConfig,
+        theme: ResolvedTheme,
     ) -> Self {
         let mut mru = MruTracker::new();
         let initial_apps = list_running_apps();
@@ -187,14 +186,15 @@ impl OctoSwitchApp {
             selected_idx: 0,
             apps: initial_apps,
             mru,
-            cache: AppCache::load(),
+            config,
+            theme,
         }
     }
 
     fn refresh_apps(&mut self) {
         let mut apps = list_running_apps();
         self.mru.update(&apps);
-        sort_apps(&mut apps, &self.mru, &self.cache);
+        sort_apps(&mut apps, &self.mru, &self.config);
         self.apps = apps;
     }
 
@@ -318,8 +318,8 @@ impl eframe::App for OctoSwitchApp {
         if toggle_pin_selected {
             if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
                 let bundle_id = app.bundle_id.clone();
-                self.cache.toggle_pin(&bundle_id);
-                self.cache.save();
+                self.config.toggle_pin(&bundle_id);
+                self.config.save();
                 self.refresh_apps();
             }
         }
@@ -327,8 +327,8 @@ impl eframe::App for OctoSwitchApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::NONE
-                    .fill(TOKYO_BG)
-                    .stroke(egui::Stroke::new(1.0_f32, TOKYO_BORDER))
+                    .fill(self.theme.background)
+                    .stroke(egui::Stroke::new(1.0_f32, self.theme.border))
                     .inner_margin(egui::Margin::same(12))
                     .corner_radius(egui::CornerRadius::same(10)),
             )
@@ -337,12 +337,12 @@ impl eframe::App for OctoSwitchApp {
                     egui::TextEdit::singleline(&mut self.query)
                         .frame(false)
                         .background_color(egui::Color32::TRANSPARENT)
-                        .text_color(TOKYO_TEXT)
+                        .text_color(self.theme.text)
                         .hint_text(
                             egui::RichText::new(
                                 "Switch to app... (Enter: switch, Cmd+P: pin, Cmd+Q: quit)",
                             )
-                            .color(TOKYO_TEXT_DIM),
+                            .color(self.theme.text_dim),
                         )
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Heading),
@@ -360,7 +360,7 @@ impl eframe::App for OctoSwitchApp {
                 if filtered.is_empty() {
                     ui.label(
                         egui::RichText::new("No matching running apps")
-                            .color(TOKYO_TEXT_DIM),
+                            .color(self.theme.text_dim),
                     );
                 } else {
                     let mut clicked_pid: Option<i32> = None;
@@ -369,10 +369,10 @@ impl eframe::App for OctoSwitchApp {
                         .show(ui, |ui| {
                             for (row_idx, (_, app)) in filtered.iter().enumerate() {
                                 let is_selected = row_idx == self.selected_idx;
-                                let pin_number = self.cache.pin_number(&app.bundle_id);
+                                let pin_number = self.config.pin_number(&app.bundle_id);
 
                                 let bg = if is_selected {
-                                    TOKYO_SELECTION
+                                    self.theme.selection_bg
                                 } else {
                                     egui::Color32::TRANSPARENT
                                 };
@@ -384,12 +384,12 @@ impl eframe::App for OctoSwitchApp {
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             if let Some(num) = pin_number {
-                                                ui.colored_label(TOKYO_SLOT, format!("[{num}]"));
+                                                ui.colored_label(self.theme.slot, format!("[{num}]"));
                                             }
                                             ui.label(
                                                 egui::RichText::new(&app.name)
                                                     .strong()
-                                                    .color(TOKYO_TEXT)
+                                                    .color(self.theme.text)
                                                     .size(15.0),
                                             );
                                             ui.with_layout(
@@ -398,7 +398,7 @@ impl eframe::App for OctoSwitchApp {
                                                     ui.label(
                                                         egui::RichText::new(&app.bundle_id)
                                                             .small()
-                                                            .color(TOKYO_CATEGORY),
+                                                            .color(self.theme.category),
                                                     );
                                                 },
                                             );
@@ -426,10 +426,10 @@ impl eframe::App for OctoSwitchApp {
 }
 
 /// Sort apps: pinned first (by pin number ascending), then by MRU rank descending, then alphabetically by name.
-fn sort_apps(apps: &mut [AppInfo], mru: &MruTracker, cache: &AppCache) {
+fn sort_apps(apps: &mut [AppInfo], mru: &MruTracker, config: &AppConfig) {
     apps.sort_by(|a, b| {
-        let a_pin = cache.pin_number(&a.bundle_id);
-        let b_pin = cache.pin_number(&b.bundle_id);
+        let a_pin = config.pin_number(&a.bundle_id);
+        let b_pin = config.pin_number(&b.bundle_id);
         match (a_pin, b_pin) {
             (Some(pa), Some(pb)) => pa.cmp(&pb),
             (Some(_), None) => std::cmp::Ordering::Less,
@@ -486,8 +486,8 @@ mod tests {
 
     #[test]
     fn sort_apps_puts_pinned_and_mru_first() {
-        let mut cache = AppCache::default();
-        cache.toggle_pin("com.apple.Notes");
+        let mut config = AppConfig::default();
+        config.toggle_pin("com.apple.Notes");
 
         let mut mru = MruTracker::new();
         mru.touch(2);
@@ -516,7 +516,7 @@ mod tests {
             },
         ];
 
-        sort_apps(&mut apps, &mru, &cache);
+        sort_apps(&mut apps, &mru, &config);
         assert_eq!(apps[0].name, "Notes");
         assert_eq!(apps[1].name, "Terminal");
         assert_eq!(apps[2].name, "Finder");
