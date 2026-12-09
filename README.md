@@ -14,7 +14,6 @@
 | `↑` / `↓` | Move selection up / down |
 | `<number>` + `Enter` | Switch directly to the running app pinned at slot `<number>` |
 | `Enter` | Activate and switch to the selected app |
-| `Cmd+P` | Pin or unpin the selected app (persisted to `config.toml`) |
 | `Cmd+Q` | Quit the selected app |
 | `Esc` | Dismiss the switcher and return focus to the previous app |
 
@@ -22,7 +21,7 @@
 
 ## Configuration
 
-`octo-switch` reads its configuration from `~/.config/octo-switch/config.toml` on startup. If the file does not exist, it is created automatically with the default settings below:
+`octo-switch` reads its configuration from `~/.config/octo-switch/config.toml` on startup (and whenever you click **Reload Config** in the menu bar icon menu). If the file does not exist, it is created automatically with the default settings below:
 
 ```toml
 pinned = []
@@ -40,7 +39,7 @@ slot = "#7aa2f7"
 
 | Key | Default | Description |
 | :--- | :--- | :--- |
-| `pinned` | `[]` | Ordered list of pinned macOS bundle identifiers (e.g. `["com.apple.Safari", "com.apple.Terminal"]`). Pinned apps appear at the top of the list with 1-based slot badges (`[1]`, `[2]`, ...) and can be selected by typing their slot number. Pressing `Cmd+P` in the UI updates this list directly in `config.toml`. |
+| `pinned` | `[]` | Ordered list of pinned macOS bundle identifiers (e.g. `["com.apple.Safari", "com.apple.Terminal"]`). Pinned apps appear at the top of the list with 1-based slot badges (`[1]`, `[2]`, ...) and can be selected by typing their slot number. |
 
 ### Theme Parameters (`[theme]`)
 

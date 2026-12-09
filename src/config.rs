@@ -148,20 +148,8 @@ impl AppConfig {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let toml_str = toml::to_string_pretty(self)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let toml_str = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         fs::write(path, toml_str)
-    }
-
-    /// Save to the default config path.
-    pub fn save(&self) {
-        if let Some(path) = Self::default_path() {
-            let _ = self.save_to(&path);
-        }
-    }
-
-    pub fn is_pinned(&self, bundle_id: &str) -> bool {
-        !bundle_id.is_empty() && self.pinned.iter().any(|id| id == bundle_id)
     }
 
     /// Returns the 1-based pin number for `bundle_id`, if pinned.
@@ -174,20 +162,6 @@ impl AppConfig {
             .position(|id| id == bundle_id)
             .map(|idx| idx + 1)
     }
-
-    /// Toggle pin state for `bundle_id` and return the new pinned state.
-    pub fn toggle_pin(&mut self, bundle_id: &str) -> bool {
-        if bundle_id.is_empty() {
-            return false;
-        }
-        if let Some(pos) = self.pinned.iter().position(|id| id == bundle_id) {
-            self.pinned.remove(pos);
-            false
-        } else {
-            self.pinned.push(bundle_id.to_string());
-            true
-        }
-    }
 }
 
 #[cfg(test)]
@@ -195,24 +169,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toggle_pin_adds_and_removes() {
+    fn pin_number_returns_1_based_slot() {
         let mut cfg = AppConfig::default();
-        assert!(!cfg.is_pinned("com.apple.Safari"));
         assert_eq!(cfg.pin_number("com.apple.Safari"), None);
-        assert!(cfg.toggle_pin("com.apple.Safari"));
-        assert!(cfg.is_pinned("com.apple.Safari"));
+        assert_eq!(cfg.pin_number(""), None);
+
+        cfg.pinned.push("com.apple.Safari".to_string());
+        cfg.pinned.push("com.apple.Terminal".to_string());
+
         assert_eq!(cfg.pin_number("com.apple.Safari"), Some(1));
-        assert!(cfg.toggle_pin("com.apple.Terminal"));
         assert_eq!(cfg.pin_number("com.apple.Terminal"), Some(2));
-        assert!(!cfg.toggle_pin("com.apple.Safari"));
-        assert!(!cfg.is_pinned("com.apple.Safari"));
-        assert_eq!(cfg.pin_number("com.apple.Terminal"), Some(1));
+        assert_eq!(cfg.pin_number("com.apple.Notes"), None);
     }
 
     #[test]
     fn roundtrip_toml() {
         let mut cfg = AppConfig::default();
-        cfg.toggle_pin("com.apple.Safari");
+        cfg.pinned.push("com.apple.Safari".to_string());
         cfg.theme.background = "#112233".to_string();
 
         let toml_str = toml::to_string_pretty(&cfg).unwrap();
@@ -249,8 +222,10 @@ category = "#ff00ff"
 
     #[test]
     fn invalid_hex_falls_back_to_default() {
-        let mut theme = ThemeConfig::default();
-        theme.background = "not-a-color".to_string();
+        let theme = ThemeConfig {
+            background: "not-a-color".to_string(),
+            ..Default::default()
+        };
         let resolved = theme.resolve();
         assert_eq!(resolved.background, Color32::from_rgb(26, 27, 38));
     }
@@ -284,7 +259,7 @@ category = "#ff00ff"
 
         // Existing modified config is preserved on subsequent load_or_create_from calls
         let mut modified = parsed;
-        modified.toggle_pin("com.apple.Safari");
+        modified.pinned.push("com.apple.Safari".to_string());
         modified.theme.background = "#000000".to_string();
         modified.save_to(&cfg_path).unwrap();
 

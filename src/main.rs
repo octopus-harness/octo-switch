@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem};
+use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use config::{AppConfig, ResolvedTheme};
@@ -26,11 +26,16 @@ fn main() -> eframe::Result<()> {
         .expect("failed to register Ctrl+; global hotkey");
 
     let open_id = MenuId::new("open");
+    let reload_id = MenuId::new("reload");
     let quit_id = MenuId::new("quit");
     let tray_menu = Menu::new();
     let open_item = MenuItem::with_id(open_id.clone(), "Open Switcher (Ctrl+;)", true, None);
+    let reload_item = MenuItem::with_id(reload_id.clone(), "Reload Config", true, None);
+    let separator = PredefinedMenuItem::separator();
     let quit_item = MenuItem::with_id(quit_id.clone(), "Quit", true, None);
     let _ = tray_menu.append(&open_item);
+    let _ = tray_menu.append(&reload_item);
+    let _ = tray_menu.append(&separator);
     let _ = tray_menu.append(&quit_item);
 
     let tray_icon = TrayIconBuilder::new()
@@ -87,14 +92,16 @@ fn main() -> eframe::Result<()> {
 
             Ok(Box::new(OctoSwitchApp::new(
                 hotkey.id(),
-                open_id,
-                quit_id,
+                TrayMenuIds {
+                    open: open_id,
+                    reload: reload_id,
+                    quit: quit_id,
+                },
                 tray_icon,
                 hotkey_manager,
                 hotkey_rx,
                 menu_rx,
                 config,
-                theme,
             )))
         }),
     )
@@ -155,10 +162,15 @@ fn make_tray_icon() -> Icon {
     Icon::from_rgba(rgba, size, size).expect("valid tray icon")
 }
 
+struct TrayMenuIds {
+    open: MenuId,
+    reload: MenuId,
+    quit: MenuId,
+}
+
 struct OctoSwitchApp {
     hotkey_id: u32,
-    open_menu_id: MenuId,
-    quit_menu_id: MenuId,
+    menu_ids: TrayMenuIds,
     _tray_icon: TrayIcon,
     _hotkey_manager: GlobalHotKeyManager,
     hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
@@ -176,22 +188,20 @@ struct OctoSwitchApp {
 impl OctoSwitchApp {
     fn new(
         hotkey_id: u32,
-        open_menu_id: MenuId,
-        quit_menu_id: MenuId,
+        menu_ids: TrayMenuIds,
         tray_icon: TrayIcon,
         hotkey_manager: GlobalHotKeyManager,
         hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
         menu_rx: mpsc::Receiver<MenuEvent>,
         config: AppConfig,
-        theme: ResolvedTheme,
     ) -> Self {
+        let theme = config.theme.resolve();
         let mut mru = MruTracker::new();
         let initial_apps = list_running_apps();
         mru.update(&initial_apps);
         Self {
             hotkey_id,
-            open_menu_id,
-            quit_menu_id,
+            menu_ids,
             _tray_icon: tray_icon,
             _hotkey_manager: hotkey_manager,
             hotkey_rx,
@@ -205,6 +215,14 @@ impl OctoSwitchApp {
             config,
             theme,
         }
+    }
+
+    fn reload_config(&mut self, ctx: &egui::Context) {
+        self.config = AppConfig::load_or_create();
+        self.theme = self.config.theme.resolve();
+        configure_theme(ctx, &self.theme);
+        self.refresh_apps();
+        ctx.request_repaint();
     }
 
     fn refresh_apps(&mut self) {
@@ -257,9 +275,11 @@ impl eframe::App for OctoSwitchApp {
         }
 
         while let Ok(event) = self.menu_rx.try_recv() {
-            if event.id == self.open_menu_id {
+            if event.id == self.menu_ids.open {
                 self.show_switcher(ctx);
-            } else if event.id == self.quit_menu_id {
+            } else if event.id == self.menu_ids.reload {
+                self.reload_config(ctx);
+            } else if event.id == self.menu_ids.quit {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -276,7 +296,6 @@ impl eframe::App for OctoSwitchApp {
 
         let mut enter_pressed = false;
         let mut quit_selected = false;
-        let mut toggle_pin_selected = false;
         let mut dismiss = false;
 
         ctx.input(|i| {
@@ -295,9 +314,6 @@ impl eframe::App for OctoSwitchApp {
             if i.modifiers.command && i.key_pressed(egui::Key::Q) && filtered_len > 0 {
                 quit_selected = true;
             }
-            if i.modifiers.command && i.key_pressed(egui::Key::P) && filtered_len > 0 {
-                toggle_pin_selected = true;
-            }
         });
 
         if dismiss {
@@ -309,15 +325,6 @@ impl eframe::App for OctoSwitchApp {
             if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
                 let pid = app.pid;
                 quit_app(pid);
-                self.refresh_apps();
-            }
-        }
-
-        if toggle_pin_selected {
-            if let Some((_, app)) = self.filtered_apps().get(self.selected_idx).copied() {
-                let bundle_id = app.bundle_id.clone();
-                self.config.toggle_pin(&bundle_id);
-                self.config.save();
                 self.refresh_apps();
             }
         }
@@ -339,10 +346,7 @@ impl eframe::App for OctoSwitchApp {
                         .background_color(egui::Color32::TRANSPARENT)
                         .text_color(self.theme.text)
                         .hint_text(
-                            egui::RichText::new(
-                                "Switch to app... (Enter: switch, Cmd+P: pin, Cmd+Q: quit)",
-                            )
-                            .color(self.theme.text_dim),
+                            egui::RichText::new("Switch to...").color(self.theme.text_dim),
                         )
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Heading),
@@ -521,8 +525,10 @@ mod tests {
 
     #[test]
     fn sort_apps_puts_pinned_and_mru_first() {
-        let mut config = AppConfig::default();
-        config.toggle_pin("com.apple.Notes");
+        let config = AppConfig {
+            pinned: vec!["com.apple.Notes".to_string()],
+            ..Default::default()
+        };
 
         let mut mru = MruTracker::new();
         mru.touch(2);
@@ -569,8 +575,10 @@ mod tests {
 
     #[test]
     fn filter_apps_selects_pinned_slot_by_number() {
-        let mut config = AppConfig::default();
-        config.toggle_pin("com.apple.Safari");
+        let config = AppConfig {
+            pinned: vec!["com.apple.Safari".to_string()],
+            ..Default::default()
+        };
 
         let apps = vec![
             make_app(1, "Safari", "com.apple.Safari"),
@@ -586,9 +594,13 @@ mod tests {
 
     #[test]
     fn filter_apps_preserves_config_slot_when_earlier_pin_not_running() {
-        let mut config = AppConfig::default();
-        config.toggle_pin("com.apple.Safari"); // slot 1 (closed)
-        config.toggle_pin("com.apple.Terminal"); // slot 2 (running)
+        let config = AppConfig {
+            pinned: vec![
+                "com.apple.Safari".to_string(),   // slot 1 (closed)
+                "com.apple.Terminal".to_string(), // slot 2 (running)
+            ],
+            ..Default::default()
+        };
 
         let apps = vec![
             make_app(2, "Terminal", "com.apple.Terminal"),
@@ -605,8 +617,10 @@ mod tests {
 
     #[test]
     fn filter_apps_falls_back_to_fuzzy_when_slot_not_running() {
-        let mut config = AppConfig::default();
-        config.toggle_pin("com.apple.Safari"); // slot 1 (closed)
+        let config = AppConfig {
+            pinned: vec!["com.apple.Safari".to_string()], // slot 1 (closed)
+            ..Default::default()
+        };
 
         let apps = vec![
             make_app(10, "1Password", "com.1password.1password"),
