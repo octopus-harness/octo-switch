@@ -1,7 +1,7 @@
 mod cache;
 mod macos;
 
-use std::time::Duration;
+use std::sync::mpsc;
 
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
@@ -54,12 +54,29 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             hide_from_dock();
             configure_theme(&cc.egui_ctx);
+
+            let (hotkey_tx, hotkey_rx) = mpsc::channel();
+            let hotkey_ctx = cc.egui_ctx.clone();
+            GlobalHotKeyEvent::set_event_handler(Some(move |event| {
+                let _ = hotkey_tx.send(event);
+                hotkey_ctx.request_repaint();
+            }));
+
+            let (menu_tx, menu_rx) = mpsc::channel();
+            let menu_ctx = cc.egui_ctx.clone();
+            MenuEvent::set_event_handler(Some(move |event| {
+                let _ = menu_tx.send(event);
+                menu_ctx.request_repaint();
+            }));
+
             Ok(Box::new(OctoSwitchApp::new(
                 hotkey.id(),
                 open_id,
                 quit_id,
                 tray_icon,
                 hotkey_manager,
+                hotkey_rx,
+                menu_rx,
             )))
         }),
     )
@@ -131,6 +148,8 @@ struct OctoSwitchApp {
     quit_menu_id: MenuId,
     _tray_icon: TrayIcon,
     _hotkey_manager: GlobalHotKeyManager,
+    hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
+    menu_rx: mpsc::Receiver<MenuEvent>,
     visible: bool,
     query: String,
     selected_idx: usize,
@@ -146,6 +165,8 @@ impl OctoSwitchApp {
         quit_menu_id: MenuId,
         tray_icon: TrayIcon,
         hotkey_manager: GlobalHotKeyManager,
+        hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
+        menu_rx: mpsc::Receiver<MenuEvent>,
     ) -> Self {
         let mut mru = MruTracker::new();
         let initial_apps = list_running_apps();
@@ -156,6 +177,8 @@ impl OctoSwitchApp {
             quit_menu_id,
             _tray_icon: tray_icon,
             _hotkey_manager: hotkey_manager,
+            hotkey_rx,
+            menu_rx,
             visible: false,
             query: String::new(),
             selected_idx: 0,
@@ -212,10 +235,7 @@ impl OctoSwitchApp {
 
 impl eframe::App for OctoSwitchApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Keep polling for global hotkey & tray events when hidden.
-        ctx.request_repaint_after(Duration::from_millis(50));
-
-        while let Ok(event) = GlobalHotKeyEvent::receiver().try_recv() {
+        while let Ok(event) = self.hotkey_rx.try_recv() {
             if event.id == self.hotkey_id && event.state == HotKeyState::Pressed {
                 if self.visible {
                     self.hide_switcher(ctx);
@@ -225,7 +245,7 @@ impl eframe::App for OctoSwitchApp {
             }
         }
 
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
+        while let Ok(event) = self.menu_rx.try_recv() {
             if event.id == self.open_menu_id {
                 self.show_switcher(ctx);
             } else if event.id == self.quit_menu_id {
