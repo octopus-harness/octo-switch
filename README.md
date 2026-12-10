@@ -6,6 +6,39 @@
 
 ---
 
+## Installation on macOS
+
+### Quick Install (v0.1.0)
+
+```bash
+mkdir -p ~/.local/bin && \
+curl -fsSL https://github.com/octopus-harness/octo-switch/releases/download/v0.1.0/octo-switch -o ~/.local/bin/octo-switch && \
+chmod +x ~/.local/bin/octo-switch
+```
+
+### PATH Setup
+
+Ensure `~/.local/bin` is in your `$PATH` (e.g. add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc`).
+
+### macOS Gatekeeper Note
+
+The binary is not notarized. If macOS blocks it, clear the quarantine attribute:
+
+```bash
+xattr -d com.apple.quarantine ~/.local/bin/octo-switch
+```
+
+### Building from Source
+
+```bash
+git clone https://github.com/octopus-harness/octo-switch.git
+cd octo-switch
+cargo build --release
+# binary: target/release/octo-switch
+```
+
+---
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
