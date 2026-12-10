@@ -8,11 +8,11 @@
 
 ## Installation on macOS
 
-### Quick Install (v0.1.0)
+### Quick Install (v1.0.0)
 
 ```bash
 mkdir -p ~/.local/bin && \
-curl -fsSL https://github.com/octopus-harness/octo-switch/releases/download/v0.1.0/octo-switch -o ~/.local/bin/octo-switch && \
+curl -fsSL https://github.com/octopus-harness/octo-switch/releases/download/v1.0.0/octo-switch -o ~/.local/bin/octo-switch && \
 chmod +x ~/.local/bin/octo-switch
 ```
 
