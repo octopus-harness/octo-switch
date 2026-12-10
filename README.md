@@ -4,6 +4,8 @@
 
 `octo-switch` lives in your macOS menu bar and summons a fast, borderless `egui` switcher on `Ctrl+;`—letting you fuzzy-search running applications, jump to pinned apps by slot number, or quit apps without touching your mouse.
 
+![octo-switch](docs/screenshot.png)
+
 ---
 
 ## Installation on macOS
