@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use egui::Color32;
+use eframe::egui::Color32;
 use serde::{Deserialize, Serialize};
 
 const DEFAULT_BG: &str = "#1a1b26";

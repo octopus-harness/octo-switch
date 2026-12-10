@@ -5,8 +5,7 @@ edition = "2021"
 description = "A zero-bloat, native Rust macOS app switcher triggered by Ctrl+;"
 
 [dependencies]
-eframe = "0.31"
-egui = "0.31"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 global-hotkey = "0.7"
 tray-icon = "0.20"
 serde = { version = "1.0", features = ["derive"] }
@@ -17,4 +16,4 @@ objc2-foundation = { version = "0.3", features = ["NSArray", "NSString", "NSNoti
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication", "NSApplication"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-winit = "0.30"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
