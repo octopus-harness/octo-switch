@@ -29,7 +29,7 @@ pinned = []
 [theme]
 background = "#1a1b26"
 selection_bg = "#283457"
-border = "#3b4261"
+border = "#414868"
 text = "#c0caf5"
 text_dim = "#565f89"
 slot = "#7aa2f7"
@@ -54,9 +54,9 @@ slot = "#7aa2f7"
 | :--- | :--- | :--- |
 | `background` | `"#1a1b26"` | Switcher window and panel background |
 | `selection_bg` | `"#283457"` | Highlighted / selected app row background |
-| `border` | `"#3b4261"` | Switcher window border and separator stroke |
-| `text` | `"#c0caf5"` | Primary text, search input text, and app names |
-| `text_dim` | `"#565f89"` | Search hint text and empty-state message |
+| `border` | `"#414868"` | Switcher window border and separator stroke |
+| `text` | `"#c0caf5"` | Primary text, search input/hint text, and app names |
+| `text_dim` | `"#565f89"` | Empty-state message |
 | `slot` | `"#7aa2f7"` | Pinned slot number badges (`[1]`, `[2]`, ...) |
 
 > **Compatibility with `octox`:** Extra `[theme]` keys from `octox` (such as `text_muted`, `args`, or `category`) are silently ignored so you can share the same `[theme]` block across both configs.

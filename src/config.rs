@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 const DEFAULT_BG: &str = "#1a1b26";
 const DEFAULT_SELECTION_BG: &str = "#283457";
-const DEFAULT_BORDER: &str = "#3b4261";
+const DEFAULT_BORDER: &str = "#414868";
 const DEFAULT_TEXT: &str = "#c0caf5";
 const DEFAULT_TEXT_DIM: &str = "#565f89";
 const DEFAULT_SLOT: &str = "#7aa2f7";
@@ -77,7 +77,7 @@ impl ThemeConfig {
         ResolvedTheme {
             background: parse_hex_or(&self.background, Color32::from_rgb(26, 27, 38)),
             selection_bg: parse_hex_or(&self.selection_bg, Color32::from_rgb(40, 52, 87)),
-            border: parse_hex_or(&self.border, Color32::from_rgb(59, 66, 97)),
+            border: parse_hex_or(&self.border, Color32::from_rgb(0x41, 0x48, 0x68)),
             text: parse_hex_or(&self.text, Color32::from_rgb(192, 202, 245)),
             text_dim: parse_hex_or(&self.text_dim, Color32::from_rgb(86, 95, 137)),
             slot: parse_hex_or(&self.slot, Color32::from_rgb(0x7a, 0xa2, 0xf7)),
