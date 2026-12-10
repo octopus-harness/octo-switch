@@ -1,10 +1,30 @@
+<div align="center">
+
 # octo-switch
 
 **A zero-bloat, native Rust macOS app switcher triggered by `Ctrl+;`.**
 
-`octo-switch` lives in your macOS menu bar and summons a fast, borderless `egui` switcher on `Ctrl+;`—letting you fuzzy-search running applications, jump to pinned apps by slot number, or quit apps without touching your mouse.
+[![Platform](https://img.shields.io/badge/platform-macOS-000000?style=flat-square&logo=apple&logoColor=white)](https://github.com/octopus-harness/octo-switch)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-dea584?style=flat-square&logo=rust&logoColor=black)](https://www.rust-lang.org/)
+[![Release](https://img.shields.io/badge/release-v1.1.0-7aa2f7?style=flat-square)](https://github.com/octopus-harness/octo-switch/releases/tag/v1.1.0)
+
+*Instant, keyboard-first application switching for macOS—no Electron, no lag, no mouse required.*
 
 ![octo-switch](docs/screenshot.png)
+
+</div>
+
+---
+
+## Why `octo-switch`?
+
+Built for keyboard-driven developers who want `Cmd+Tab` to feel like a modern command palette:
+
+- **Instant & Native** — Written in Rust with `egui` and direct AppKit (`objc2`) bindings. Lives quietly in your menu bar and appears instantaneously on `Ctrl+;`.
+- **Fuzzy Search** — Type to filter running macOS applications in real time without lifting your hands from the home row.
+- **Pinned Slots** — Pin your core apps (browser, terminal, editor) to 1-based slots (`[1]`, `[2]`, …) and jump to them directly by number.
+- **Quit Without Switching** — Close background apps straight from the switcher with `Cmd+Q`.
+- **Tokyo Night by Default** — Ships with a crisp borderless UI and full TOML theme customization, with live config reload from the menu bar.
 
 ---
 
@@ -24,7 +44,7 @@ Ensure `~/.local/bin` is in your `$PATH` (e.g. add `export PATH="$HOME/.local/bi
 
 ### macOS Gatekeeper Note
 
-The binary is not notarized. If macOS blocks it, clear the quarantine attribute:
+The binary is not notarized. If macOS blocks it on first launch, clear the quarantine attribute:
 
 ```bash
 xattr -d com.apple.quarantine ~/.local/bin/octo-switch
@@ -95,3 +115,13 @@ slot = "#7aa2f7"
 | `slot` | `"#7aa2f7"` | Pinned slot number badges (`[1]`, `[2]`, ...) |
 
 > **Compatibility with `octox`:** Extra `[theme]` keys from `octox` (such as `text_muted`, `args`, or `category`) are silently ignored so you can share the same `[theme]` block across both configs.
+
+---
+
+## Tech Stack
+
+- **Language:** Rust (2021 edition)
+- **UI & Rendering:** `eframe` / `egui` (`glow`)
+- **macOS Integration:** `objc2`, `objc2-app-kit`, `objc2-foundation` (`NSWorkspace`, `NSRunningApplication`, `NSApplication`)
+- **System Tray & Hotkeys:** `tray-icon`, `global-hotkey`
+- **Config:** `serde`, `toml`
