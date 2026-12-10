@@ -118,7 +118,10 @@ fn configure_theme(ctx: &egui::Context, theme: &ResolvedTheme) {
     visuals.window_fill = theme.background;
     visuals.panel_fill = theme.background;
     visuals.window_stroke = egui::Stroke::new(1.0_f32, theme.border);
-    ctx.set_visuals(visuals);
+
+    ctx.set_theme(egui::ThemePreference::Dark);
+    ctx.set_visuals_of(egui::Theme::Dark, visuals.clone());
+    ctx.set_visuals_of(egui::Theme::Light, visuals);
 }
 
 fn make_tray_icon() -> Icon {
@@ -361,7 +364,7 @@ impl eframe::App for OctoSwitchApp {
                         .background_color(egui::Color32::TRANSPARENT)
                         .text_color(self.theme.text)
                         .hint_text(
-                            egui::RichText::new("Switch to...").color(self.theme.text_dim),
+                            egui::RichText::new("Switch to...").color(self.theme.text),
                         )
                         .desired_width(f32::INFINITY)
                         .font(egui::TextStyle::Heading),
@@ -663,5 +666,28 @@ mod tests {
         let matched = filter_apps("saf", &apps, &config);
         assert_eq!(matched.len(), 1);
         assert_eq!(matched[0].1.name, "Safari");
+    }
+
+    #[test]
+    fn configure_theme_preserves_separator_stroke_under_light_system_theme() {
+        let ctx = egui::Context::default();
+        let theme = AppConfig::default().theme.resolve();
+        configure_theme(&ctx, &theme);
+
+        let _ = ctx.run(
+            egui::RawInput {
+                system_theme: Some(egui::Theme::Light),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert_eq!(
+                        ui.visuals().widgets.noninteractive.bg_stroke.color,
+                        theme.border
+                    );
+                    assert_eq!(ui.visuals().selection.stroke, egui::Stroke::NONE);
+                });
+            },
+        );
     }
 }
