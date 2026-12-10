@@ -1,3 +1,4 @@
+mod autostart;
 mod config;
 mod macos;
 
@@ -6,7 +7,7 @@ use std::sync::mpsc;
 use eframe::egui;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use config::{AppConfig, ResolvedTheme};
@@ -28,13 +29,22 @@ fn main() -> eframe::Result<()> {
     let open_id = MenuId::new("open");
     let reload_id = MenuId::new("reload");
     let quit_id = MenuId::new("quit");
+    let autostart_id = MenuId::new("autostart");
     let tray_menu = Menu::new();
     let open_item = MenuItem::with_id(open_id.clone(), "Open Switcher (Ctrl+;)", true, None);
     let reload_item = MenuItem::with_id(reload_id.clone(), "Reload Config", true, None);
+    let autostart_item = CheckMenuItem::with_id(
+        autostart_id.clone(),
+        "Launch at Login",
+        true,
+        autostart::is_enabled(),
+        None,
+    );
     let separator = PredefinedMenuItem::separator();
     let quit_item = MenuItem::with_id(quit_id.clone(), "Quit", true, None);
     let _ = tray_menu.append(&open_item);
     let _ = tray_menu.append(&reload_item);
+    let _ = tray_menu.append(&autostart_item);
     let _ = tray_menu.append(&separator);
     let _ = tray_menu.append(&quit_item);
 
@@ -96,7 +106,9 @@ fn main() -> eframe::Result<()> {
                     open: open_id,
                     reload: reload_id,
                     quit: quit_id,
+                    autostart: autostart_id,
                 },
+                Some(autostart_item),
                 tray_icon,
                 hotkey_manager,
                 hotkey_rx,
@@ -170,6 +182,7 @@ struct TrayMenuIds {
     open: MenuId,
     reload: MenuId,
     quit: MenuId,
+    autostart: MenuId,
 }
 
 #[derive(Debug, Clone)]
@@ -197,6 +210,7 @@ impl AppEntry {
 struct OctoSwitchApp {
     hotkey_id: u32,
     menu_ids: TrayMenuIds,
+    autostart_item: Option<CheckMenuItem>,
     _tray_icon: Option<TrayIcon>,
     _hotkey_manager: Option<GlobalHotKeyManager>,
     hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
@@ -219,6 +233,7 @@ impl OctoSwitchApp {
     fn new(
         hotkey_id: u32,
         menu_ids: TrayMenuIds,
+        autostart_item: Option<CheckMenuItem>,
         tray_icon: TrayIcon,
         hotkey_manager: GlobalHotKeyManager,
         hotkey_rx: mpsc::Receiver<GlobalHotKeyEvent>,
@@ -238,6 +253,7 @@ impl OctoSwitchApp {
         Self {
             hotkey_id,
             menu_ids,
+            autostart_item,
             _tray_icon: Some(tray_icon),
             _hotkey_manager: Some(hotkey_manager),
             hotkey_rx,
@@ -444,6 +460,13 @@ impl eframe::App for OctoSwitchApp {
                 self.show_switcher(ctx);
             } else if event.id == self.menu_ids.reload {
                 self.reload_config(ctx);
+            } else if event.id == self.menu_ids.autostart {
+                if let Some(item) = &self.autostart_item {
+                    if let Err(e) = autostart::set_enabled(item.is_checked()) {
+                        eprintln!("octo-switch: failed to update Launch at Login: {e}");
+                        item.set_checked(autostart::is_enabled());
+                    }
+                }
             } else if event.id == self.menu_ids.quit {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -789,7 +812,9 @@ mod tests {
                 open: MenuId::new("open"),
                 reload: MenuId::new("reload"),
                 quit: MenuId::new("quit"),
+                autostart: MenuId::new("autostart"),
             },
+            autostart_item: None,
             _tray_icon: None,
             _hotkey_manager: None,
             hotkey_rx,
